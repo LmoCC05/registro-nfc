@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Registro NFC</title>
+  <link rel="stylesheet" href="/assets/style.css">
+  <script type="module" src="/assets/panel.mjs"></script>
+</head>
+<body>
+  <header><div class="masthead"><span class="brand"><span aria-hidden="true">◈</span> Registro NFC</span><div id="account" hidden><span id="profile"></span><button id="logout" class="secondary">Cerrar sesión</button></div></div></header>
+  <main>
+    <noscript><p>Activa JavaScript para usar el panel.</p></noscript>
+    <p id="message" role="status" aria-live="polite" hidden></p>
+    <section id="login" class="card login" hidden>
+      <h1>Iniciar sesión</h1>
+      <form id="login-form">
+        <label>Usuario <input name="usuario" autocomplete="username" required maxlength="120"></label>
+        <label>Contraseña <input type="password" name="clave" autocomplete="current-password" required maxlength="256"></label>
+        <button>Ingresar</button>
+      </form>
+    </section>
+    <div id="dashboard" hidden>
+      <nav aria-label="Secciones">
+        <button type="button" data-view="history" aria-current="page">Historial</button>
+        <button type="button" data-view="management" class="admin" hidden>Personas y tarjetas</button>
+        <button type="button" data-view="simulation" class="admin" hidden>Simulador</button>
+      </nav>
+      <section id="history" class="view">
+        <div class="heading"><div><h1>Historial de marcaciones</h1><p>Entradas y salidas en hora de Santiago.</p></div><a class="button secondary" id="export" href="/api/reportes/registros.csv">Descargar CSV</a></div>
+        <div class="card">
+          <form id="filters" class="row">
+            <label>Persona <select name="persona_id" id="filter-person"></select></label>
+            <label>Día <input type="date" name="dia"></label>
+            <label>Hora <input type="time" name="hora" step="60"></label>
+            <button>Filtrar</button>
+            <button type="button" id="clear-filters" class="secondary">Limpiar filtros</button>
+          </form>
+          <div class="scroll"><table><thead><tr><th>Persona</th><th>Tarjeta NFC</th><th>Movimiento</th><th>Fecha y hora</th><th>Lector</th></tr></thead><tbody id="record-rows"></tbody></table></div>
+          <p id="empty" hidden>No hay marcaciones para los filtros seleccionados.</p>
+          <div class="pager"><button id="previous" class="secondary">Anterior</button><span id="page"></span><button id="next" class="secondary">Siguiente</button></div>
+        </div>
+      </section>
+      <section id="management" class="view" hidden>
+        <div class="heading"><h1>Personas y tarjetas</h1></div>
+        <div class="columns">
+          <div class="card"><h2>Personas</h2><form id="person-form"><label>Nombre <input name="nombre" required maxlength="120"></label><button>Agregar persona</button></form><ul id="person-list"></ul></div>
+          <div class="card"><h2>Nueva tarjeta</h2><form id="card-form"><label>Identificador NFC <input name="identificador_nfc" required maxlength="120"></label><label>Persona asignada <select name="persona_id" id="card-person"></select></label><button>Agregar tarjeta</button></form></div>
+        </div>
+        <div class="card"><h2>Tarjetas registradas</h2><p id="no-cards" hidden>Aún no hay tarjetas.</p><div id="card-list"></div></div>
+      </section>
+      <section id="simulation" class="view" hidden>
+        <div class="heading"><div><h1>Simular una lectura</h1><p>Selecciona una tarjeta activa y asignada. La marcación aparecerá en el historial con el lector SIMULADOR.</p></div></div>
+        <div class="card"><form id="simulate-form" class="row"><label>Tarjeta <select name="identificador_nfc" id="simulate-card" required></select></label><label>Movimiento <select name="tipo"><option value="entrada">Entrada</option><option value="salida">Salida</option></select></label><button>Registrar simulación</button></form></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
