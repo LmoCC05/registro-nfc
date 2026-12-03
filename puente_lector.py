@@ -1,4 +1,4 @@
-"""Puente entre el Arduino conectado por USB y la API de Registro NFC.
+"""Puente entre el Arduino conectado por USB y la API de Control de Acceso.
 
 El Arduino envía líneas que empiezan con '@' y el puente responde con otra línea:
 
@@ -181,7 +181,7 @@ def run(port, baud, api):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Puente USB entre el lector Arduino y Registro NFC')
+    parser = argparse.ArgumentParser(description='Puente USB entre el lector Arduino y Control de Acceso')
     parser.add_argument('--puerto', required=True, help='Puerto serie del Arduino, por ejemplo COM3.')
     parser.add_argument('--baudios', type=int, default=9600)
     parser.add_argument('--servidor', default='http://127.0.0.1:8000')

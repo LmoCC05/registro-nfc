@@ -1,4 +1,4 @@
-# Registro NFC
+# Control de Acceso
 
 Control de acceso NFC para la botonera de un ascensor. Un Arduino UNO con lector RC522 y un relé mantiene la botonera bloqueada y la habilita 5 segundos al pasar una tarjeta válida. El Arduino se conecta por USB a un PC, donde `puente_lector.py` consulta la aplicación local en Python y FastAPI. El panel web permite administrar personas y tarjetas, consultar el historial y exportarlo a CSV. PostgreSQL guarda los datos. `crear_registro_nfc.sql` es el script de instalación del esquema.
 

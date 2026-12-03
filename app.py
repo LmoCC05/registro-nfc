@@ -47,7 +47,7 @@ load_env_file(ROOT / '.env')
 COOKIE = 'nfc_sesion'
 ZONE = 'America/Santiago'
 password_hash = PasswordHash.recommended()
-app = FastAPI(title='Registro NFC')
+app = FastAPI(title='Control de Acceso')
 app.mount('/assets', StaticFiles(directory=ROOT / 'web'), name='assets')
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -588,7 +588,7 @@ def export(persona_id: int | None = None, desde: date | None = None, hasta: date
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Registro NFC local')
+    parser = argparse.ArgumentParser(description='Control de Acceso local')
     parser.add_argument('accion', choices=['iniciar', 'crear-usuario'])
     parser.add_argument('--usuario')
     parser.add_argument('--rol', choices=['administrador', 'consulta'], default='administrador')

@@ -1,4 +1,4 @@
-// Lector NFC del ascensor para Registro NFC (Arduino UNO + RC522 + relé).
+// Lector NFC del ascensor para Control de Acceso (Arduino UNO + RC522 + relé).
 //
 // Funcionamiento normal: al pasar una tarjeta, el Arduino envía "@LEER <UID>" por USB.
 // El puente del PC (puente_lector.py) consulta al servidor y responde:
