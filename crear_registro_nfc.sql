@@ -11,14 +11,21 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS public.personas (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     nombre text NOT NULL CHECK (btrim(nombre) <> ''),
+    apellido text NOT NULL DEFAULT '',
+    rut text NOT NULL DEFAULT '',
+    departamento text NOT NULL DEFAULT '',
+    tipo text NOT NULL DEFAULT 'residente' CHECK (tipo IN ('residente', 'visitante')),
     activa boolean NOT NULL DEFAULT true
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS personas_rut_idx ON public.personas (rut) WHERE rut <> '';
 
 CREATE TABLE IF NOT EXISTS public.tarjetas (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     identificador_nfc text NOT NULL UNIQUE CHECK (btrim(identificador_nfc) <> ''),
     persona_id bigint REFERENCES public.personas (id),
-    activa boolean NOT NULL DEFAULT true
+    activa boolean NOT NULL DEFAULT true,
+    ultimo_uso timestamptz
 );
 
 CREATE TABLE IF NOT EXISTS public.registros (

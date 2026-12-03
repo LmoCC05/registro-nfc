@@ -2,3 +2,4 @@ fastapi>=0.115,<1
 uvicorn>=0.34,<1
 psycopg[binary]>=3.2,<4
 pwdlib[argon2]>=0.2,<1
+pyserial>=3.5,<4

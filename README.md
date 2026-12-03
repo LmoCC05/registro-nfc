@@ -1,6 +1,6 @@
 # Registro NFC
 
-Aplicación local en Python y FastAPI. El panel web permite administrar personas y tarjetas, simular lecturas, consultar el historial y exportarlo a CSV. PostgreSQL guarda los datos por separado. `crear_registro_nfc.sql` es el script de instalación del esquema de marcaciones.
+Control de acceso NFC para la botonera de un ascensor. Un Arduino UNO con lector RC522 y un relé mantiene la botonera bloqueada y la habilita 5 segundos al pasar una tarjeta válida. El Arduino se conecta por USB a un PC, donde `puente_lector.py` consulta la aplicación local en Python y FastAPI. El panel web permite administrar personas y tarjetas, consultar el historial y exportarlo a CSV. PostgreSQL guarda los datos. `crear_registro_nfc.sql` es el script de instalación del esquema.
 
 ## Ejecutar desde VS Code
 
@@ -11,7 +11,13 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Con PostgreSQL activo y la base `registro_nfc` creada, registra tu primera cuenta. La terminal pedirá la contraseña de PostgreSQL y después te permitirá elegir la contraseña de la aplicación. Los caracteres de las contraseñas quedan ocultos al escribir. El comando prepara las tablas de autenticación si faltan.
+Con PostgreSQL activo, crea la base y sus tablas una sola vez con `psql`. Si `psql` no está en el PATH, usa la ruta completa, por ejemplo `C:\Program Files\PostgreSQL\17\bin\psql.exe`.
+
+```powershell
+psql -U postgres -f crear_registro_nfc.sql
+```
+
+Después registra tu primera cuenta. La terminal pedirá la contraseña de PostgreSQL y después te permitirá elegir la contraseña de la aplicación. Los caracteres de las contraseñas quedan ocultos al escribir. Cada vez que inicia, el comando aplica `autenticacion.sql`: crea las tablas de autenticación si faltan y agrega las columnas nuevas (`apellido`, `rut`, `departamento` y `tipo` en personas, y `ultimo_uso` en tarjetas) a una base existente.
 
 ```powershell
 .\.venv\Scripts\python.exe app.py iniciar --primer-admin --usuario admin
@@ -19,30 +25,76 @@ Con PostgreSQL activo y la base `registro_nfc` creada, registra tu primera cuent
 
 Abre [el panel local](http://127.0.0.1:8000/) e inicia sesión con la cuenta de la aplicación. El servidor solo escucha en este equipo. Detén el servidor con `Ctrl+C`.
 
-El rol `administrador` puede agregar personas, asignar y desactivar tarjetas y simular lecturas. Para crear una cuenta que solo vea el historial y descargue CSV, ejecuta `.\.venv\Scripts\python.exe app.py crear-usuario --rol consulta`.
+El rol `administrador` puede registrar y eliminar personas, grabar, asignar y desactivar tarjetas. Para crear una cuenta que solo vea el historial y descargue CSV, ejecuta `.\.venv\Scripts\python.exe app.py crear-usuario --rol consulta`.
 
-En el historial puedes combinar los filtros de persona, día y hora. La hora coincide con el minuto completo en horario de Santiago. El CSV descarga todas las filas que coinciden con los filtros aplicados.
+En el historial puedes combinar los filtros de persona, rango de fechas (desde y hasta) y hora. La hora coincide con el minuto completo en horario de Santiago. El CSV descarga todas las filas que coinciden con los filtros aplicados.
 
-En **Personas y tarjetas**, usa **Dar de baja** cuando una persona se vaya. Sus tarjetas quedarán desactivadas y sin asignación, y podrás seguir consultando sus marcaciones. Usa **Reactivar** si vuelve y asígnale una tarjeta. Para un cambio de tarjeta, usa **Retirar tarjeta** en la anterior y asigna la nueva a la persona.
+En **Personas y tarjetas**, cada persona tiene tipo (residente o visitante), RUT, nombre, apellido y departamento. El RUT se valida con su dígito verificador, se guarda con el formato `12.345.678-5` y no puede repetirse. Usa **Editar** para corregir sus datos. **Eliminar** borra a la persona, sus tarjetas y todas sus marcaciones del historial; no se puede deshacer, así que descarga el CSV antes si necesitas conservar ese registro. Para un cambio de tarjeta, usa **Retirar tarjeta** en la anterior y **Grabar tarjeta** en la persona para registrar la nueva.
 
-## Simular una lectura
+## Reglas de acceso
 
-En **Personas y tarjetas**, agrega una persona ficticia y asígnale una tarjeta activa con un identificador de prueba. En **Simulador**, selecciona esa tarjeta y registra una entrada y una salida. Estas marcaciones quedan guardadas en la base con el lector `SIMULADOR` y aparecen en el historial y en el CSV.
+- **Entrada y salida automáticas.** El lector del ascensor no indica el movimiento: la primera pasada de una persona es una entrada, la siguiente una salida, y así sucesivamente.
+- **Pasada repetida.** Si la misma persona vuelve a pasar la tarjeta dentro de 30 segundos (por ejemplo, porque no alcanzó a elegir el piso), la botonera se abre otra vez, pero no se crea un movimiento nuevo. Pasados los 30 segundos, la siguiente pasada se registra como el movimiento contrario (salida después de una entrada).
+- **Bloqueo por inactividad.** El plazo parte con el primer uso y cada uso lo renueva. Si la tarjeta pasa 29 días sin usarse, el día 30 (en horario de Santiago) deja de abrir. El panel muestra la fecha de bloqueo de cada tarjeta y el botón **Rehabilitar**, que reinicia el plazo hasta el próximo uso. Al asignar la tarjeta a otra persona, el plazo también se reinicia.
 
-## Contrato inicial del lector
+Estos valores se ajustan con variables de entorno antes de iniciar la aplicación: `NFC_DIAS_BLOQUEO` (30), `NFC_SEGUNDOS_DESBLOQUEO` (5) y `NFC_SEGUNDOS_REPETICION` (30).
 
-La integración usa `POST /api/registros` con JSON y `Authorization: Bearer <token-del-lector>`. Define un valor secreto en la variable de entorno `NFC_LECTOR_TOKEN` antes de iniciar la aplicación. Sin esa variable, el endpoint rechaza las lecturas externas. La simulación del panel funciona con la sesión de administrador.
+## Lector del ascensor (Arduino UNO)
+
+El sketch está en [arduino/lector_ascensor](arduino/lector_ascensor/lector_ascensor.ino) y necesita la biblioteca **MFRC522** (de GithubCommunity), instalable desde el gestor de bibliotecas del IDE de Arduino.
+
+| Componente | Pin del UNO |
+|---|---|
+| RC522: SDA (SS), SCK, MOSI, MISO, RST | D10, D13, D11, D12, D9 (alimentación en 3,3 V) |
+| Botón de registro (a GND) | D8 |
+| LED verde / LED rojo (con resistencia) | D7 / D6 |
+| Entrada del módulo relé | D5 |
+
+El contacto del relé se intercala en el cable común de la botonera. Esa conexión la debe hacer o validar la empresa mantenedora del ascensor. La mayoría de los módulos de relé se activan con `LOW`; si el tuyo se activa con `HIGH`, cambia `RELE_ACTIVO` y `RELE_REPOSO` al inicio del sketch.
+
+**Uso normal.** Al pasar una tarjeta, el Arduino consulta al servidor a través del puente. Si el acceso es válido, activa el relé por 5 segundos y enciende el LED verde. Si el servidor rechaza la tarjeta, enciende el LED rojo.
+
+**Tarjetas compatibles.** Cualquier tarjeta se registra y se reconoce por su UID. El nombre solo se graba en MIFARE Classic 1K/4K (bloques 1 y 4) y NTAG213/215/216 / MIFARE Ultralight (páginas 4 a 15). Si no se puede grabar el nombre (DESFire, bancarias, celulares, o NTAG/Ultralight bloqueadas o protegidas con clave), la tarjeta queda registrada igual, solo por su UID; el panel lo indica con «se reconoce solo por su UID». Cada lectura muestra en la consola del puente el tipo de tarjeta y su SAK, y cuando una NTAG/Ultralight rechaza la escritura, el puente muestra su modelo, los bits de bloqueo y desde qué página exige clave. Si una tarjeta se queda sobre el lector, no se vuelve a procesar hasta retirarla.
+
+**Registrar persona y tarjeta desde el panel.** En **Personas y tarjetas**, completa tipo, RUT, nombre, apellido y departamento, y presiona **Registrar y escanear tarjeta**, o usa **Grabar tarjeta** en una persona existente. El panel pide acercar la tarjeta durante 60 segundos. La siguiente tarjeta que pase por el lector no abre la botonera: el Arduino graba en ella el apellido y el nombre, guarda su UID en la lista local y el panel la deja asignada a esa persona. Si la tarjeta ya pertenecía a otra persona, se libera de ella y queda asignada desde cero a la persona nueva, con el plazo de inactividad reiniciado. Las marcaciones anteriores siguen a nombre de quien las hizo. Si cancelas o se acaba el tiempo, la persona queda registrada sin tarjeta y puedes usar **Grabar tarjeta** más tarde.
+
+**Modo registro con el botón.** También puedes registrar desde el lector. Presiona el botón (se encienden los dos LED) y pasa una tarjeta compatible:
+
+1. Si la tarjeta es nueva, queda agregada en el panel sin asignar y los dos LED se encienden 2 segundos. Asígnala a una persona en el panel.
+2. Vuelve a presionar el botón y pasa la tarjeta. El Arduino graba el apellido y el nombre en la tarjeta (sin tildes, máximo 30 caracteres cada uno en MIFARE Classic y 24 en NTAG/Ultralight) y guarda el UID en su lista local.
+
+Si cambias el nombre de una persona en el panel, repite el paso 2 para actualizar los datos grabados.
+
+**Sin servidor.** Si el puente o el servidor no responden en 3 segundos, el Arduino usa la lista local de su EEPROM. Las tarjetas autorizadas por el servidor se agregan solas a esa lista y las rechazadas se quitan. Las pasadas sin servidor no quedan en el historial ni aplican la regla de inactividad. La EEPROM del UNO guarda hasta 92 tarjetas; el servidor no tiene límite.
+
+### Puente USB
+
+Con la aplicación corriendo, abre otra terminal en esta carpeta y usa el puerto COM que muestra el IDE de Arduino. Cierra el monitor serie del IDE, porque el puente necesita el puerto.
+
+```powershell
+.\.venv\Scripts\python.exe puente_lector.py --puerto COM3 --lector ASCENSOR
+```
+
+La aplicación y el puente leen `NFC_LECTOR_TOKEN` del archivo `.env` de esta carpeta (una línea `NFC_LECTOR_TOKEN=un-valor-secreto-largo`), así que no hace falta definirlo en cada terminal. Si la variable ya está definida en la terminal, se usa esa. Si al iniciar la aplicación aparece el aviso de que falta el token, o el servidor responde `401 Unauthorized` a `POST /api/registros`, revisa que el `.env` exista y que no haya un valor distinto definido en la terminal.
+
+El puente muestra en la consola cada lectura y los mensajes del Arduino. Si se desconecta el USB, reintenta cada 3 segundos.
+
+## Contrato del lector
+
+El puente usa `POST /api/registros` con JSON y `Authorization: Bearer <token-del-lector>`. Define un valor secreto en `NFC_LECTOR_TOKEN`, en el archivo `.env` o como variable de entorno. Sin esa variable, o si está vacía, el endpoint rechaza las lecturas externas.
 
 ```json
 {
-  "identificador_nfc": "NFC-PRUEBA-001",
-  "tipo": "entrada",
-  "lector_id": "RECEPCION",
-  "evento_id": "cb543242-30bc-4987-9f4e-7245ece88010",
-  "ocurrido_en": "2026-11-26T08:30:00-03:00"
+  "identificador_nfc": "04A1B2C3",
+  "lector_id": "ASCENSOR",
+  "evento_id": "cb543242-30bc-4987-9f4e-7245ece88010"
 }
 ```
 
-`tipo` admite `entrada` o `salida`. El identificador NFC debe coincidir con una tarjeta activa y asignada. `ocurrido_en` es opcional y, si se omite, PostgreSQL usa la hora de recepción. El lector debe generar un UUID por evento y reutilizar el mismo UUID y los mismos datos al reintentar. La API devuelve `duplicado: true` si ya lo recibió y `409` si se reutiliza con datos distintos. La documentación interactiva está en [la página de la API](http://127.0.0.1:8000/docs).
+`tipo` es opcional: si se omite, el servidor aplica la alternancia y la ventana de 30 segundos; si se envía (`entrada` o `salida`), se usa tal cual. `ocurrido_en` también es opcional y, si se omite, PostgreSQL usa la hora de recepción. El lector debe generar un UUID por evento y reutilizar el mismo UUID y los mismos datos al reintentar. Una lectura válida responde `abrir: true`, `segundos`, `tipo`, `persona`, `duplicado` y `repetido`. La API devuelve `duplicado: true` si ya recibió el evento, `404` si la tarjeta no existe y `409` si está inactiva, sin asignar, bloqueada por inactividad o si el evento se reutiliza con datos distintos.
+
+`POST /api/lector/enrolar` recibe `identificador_nfc` y `lector_id` con la misma credencial. Crea la tarjeta si no existe y responde su `estado`: `nueva`, `sin_asignar`, `inactiva` o `asignada` (con `nombre` y `apellido`).
+
+La documentación interactiva está en [la página de la API](http://127.0.0.1:8000/docs).
 
 El modo local usa PostgreSQL en `127.0.0.1:5432`, con la base `registro_nfc` y el usuario `postgres`. Se pueden ajustar `PGHOST`, `PGPORT`, `PGDATABASE` y `PGUSER` desde la terminal. Mantén el servicio en modo local hasta definir el despliegue, el acceso del lector y las credenciales del servicio.

@@ -24,34 +24,43 @@
       <nav aria-label="Secciones">
         <button type="button" data-view="history" aria-current="page">Historial</button>
         <button type="button" data-view="management" class="admin" hidden>Personas y tarjetas</button>
-        <button type="button" data-view="simulation" class="admin" hidden>Simulador</button>
       </nav>
       <section id="history" class="view">
-        <div class="heading"><div><h1>Historial de marcaciones</h1><p>Entradas y salidas en hora de Santiago.</p></div><a class="button secondary" id="export" href="/api/reportes/registros.csv">Descargar CSV</a></div>
+        <div class="heading"><div><h1>Historial de marcaciones</h1><p>Entradas y salidas en hora de Santiago.</p></div><div class="row"><span id="refresh-status" class="refresh-status"></span><button type="button" id="refresh" class="secondary">Actualizar</button><a class="button secondary" id="export" href="/api/reportes/registros.csv">Descargar CSV</a></div></div>
         <div class="card">
           <form id="filters" class="row">
             <label>Persona <select name="persona_id" id="filter-person"></select></label>
-            <label>Día <input type="date" name="dia"></label>
+            <label>Desde <input type="date" name="desde"></label>
+            <label>Hasta <input type="date" name="hasta"></label>
             <label>Hora <input type="time" name="hora" step="60"></label>
             <button>Filtrar</button>
             <button type="button" id="clear-filters" class="secondary">Limpiar filtros</button>
           </form>
-          <div class="scroll"><table><thead><tr><th>Persona</th><th>Tarjeta NFC</th><th>Movimiento</th><th>Fecha y hora</th><th>Lector</th></tr></thead><tbody id="record-rows"></tbody></table></div>
+          <div class="scroll"><table><thead><tr><th>Persona</th><th>Depto.</th><th>Tipo</th><th>Tarjeta NFC</th><th>Movimiento</th><th>Fecha y hora</th><th>Lector</th></tr></thead><tbody id="record-rows"></tbody></table></div>
           <p id="empty" hidden>No hay marcaciones para los filtros seleccionados.</p>
           <div class="pager"><button id="previous" class="secondary">Anterior</button><span id="page"></span><button id="next" class="secondary">Siguiente</button></div>
         </div>
       </section>
       <section id="management" class="view" hidden>
-        <div class="heading"><h1>Personas y tarjetas</h1></div>
-        <div class="columns">
-          <div class="card"><h2>Personas</h2><form id="person-form"><label>Nombre <input name="nombre" required maxlength="120"></label><button>Agregar persona</button></form><ul id="person-list"></ul></div>
-          <div class="card"><h2>Nueva tarjeta</h2><form id="card-form"><label>Identificador NFC <input name="identificador_nfc" required maxlength="120"></label><label>Persona asignada <select name="persona_id" id="card-person"></select></label><button>Agregar tarjeta</button></form></div>
+        <div class="heading"><div><h1>Personas y tarjetas</h1><p>Registra los datos de la persona y luego acerca su tarjeta al lector para grabarla y asignarla.</p></div></div>
+        <div id="writing" class="card writing" role="status" aria-live="polite" hidden><span class="pulse" aria-hidden="true"></span><p id="writing-text"></p><button type="button" id="writing-cancel" class="secondary">Cancelar</button></div>
+        <div class="card stack">
+          <h2>Registrar persona y tarjeta</h2>
+          <form id="person-form" class="person-grid">
+            <label>Tipo <select name="tipo"><option value="residente">Residente</option><option value="visitante">Visitante</option></select></label>
+            <label>RUT <input name="rut" required maxlength="12" placeholder="12.345.678-5" autocomplete="off"></label>
+            <label>Nombre <input name="nombre" required maxlength="120"></label>
+            <label>Apellido <input name="apellido" maxlength="120"></label>
+            <label>Departamento <input name="departamento" maxlength="120" placeholder="Ej.: 302"></label>
+            <button>Registrar y escanear tarjeta</button>
+          </form>
+        </div>
+        <div class="card stack">
+          <h2>Personas</h2>
+          <p id="no-people" hidden>Aún no hay personas registradas.</p>
+          <div class="scroll"><table class="people"><thead><tr><th>Nombre</th><th>RUT</th><th>Depto.</th><th>Tipo</th><th>Tarjetas</th><th>Acciones</th></tr></thead><tbody id="person-rows"></tbody></table></div>
         </div>
         <div class="card"><h2>Tarjetas registradas</h2><p id="no-cards" hidden>Aún no hay tarjetas.</p><div id="card-list"></div></div>
-      </section>
-      <section id="simulation" class="view" hidden>
-        <div class="heading"><div><h1>Simular una lectura</h1><p>Selecciona una tarjeta activa y asignada. La marcación aparecerá en el historial con el lector SIMULADOR.</p></div></div>
-        <div class="card"><form id="simulate-form" class="row"><label>Tarjeta <select name="identificador_nfc" id="simulate-card" required></select></label><label>Movimiento <select name="tipo"><option value="entrada">Entrada</option><option value="salida">Salida</option></select></label><button>Registrar simulación</button></form></div>
       </section>
     </div>
   </main>
