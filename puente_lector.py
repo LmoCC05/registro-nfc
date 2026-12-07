@@ -1,6 +1,6 @@
-"""Puente entre el Arduino conectado por USB y la API de Control de Acceso.
+"""Puente entre los lectores (Arduino UNO por USB, ESP32 por WiFi) y la API de Control de Acceso.
 
-El Arduino envía líneas que empiezan con '@' y el puente responde con otra línea:
+El lector envía líneas que empiezan con '@' y el puente responde con otra línea:
 
   Arduino -> PC                PC -> Arduino
   @LEER <UID>                  @ABRIR <segundos> <entrada|salida>
@@ -17,10 +17,32 @@ El Arduino envía líneas que empiezan con '@' y el puente responde con otra lí
                                @SIN_SERVIDOR
 
 Las demás líneas del Arduino se muestran en la consola como registro.
+
+Por WiFi (--udp) se usan los mismos comandos dentro de datagramas UDP firmados con
+HMAC-SHA256 y la clave NFC_CLAVE_ESP32, que el PC y el ESP32 comparten:
+
+  <firma> NFC1 <lector> <sesion> <n> <comando>      ESP32 -> PC
+  <firma> NFC1R <lector> <sesion> <n> <respuesta>   PC -> ESP32
+
+<firma> son los primeros 32 caracteres hexadecimales del HMAC del resto de la línea.
+  - '@BUSCAR <reto>' (sesion '-', n 0) se envía por broadcast al iniciar. El puente
+    responde '@AQUI <sesion> <reto>' y así el ESP32 conoce la IP del PC.
+  - Cada comando de la sesión lleva un n mayor que el anterior. Un reintento con el mismo n
+    recibe la misma respuesta sin volver a consultar al servidor; un n menor se descarta.
+  - '@GRABADO', '@GRABAR_ERROR' y '@GRABADO_SIN_DATOS' reciben '@OK' como confirmación.
+  - '@LOG <texto>' con n 0 solo se muestra en la consola, sin respuesta.
+  - Si la sesión no existe (por ejemplo, porque el puente se reinició), la respuesta es
+    '@SESION_INVALIDA' y el ESP32 vuelve a buscar el puente.
 """
 import argparse
+import hashlib
+import hmac
 import json
 import os
+import re
+import secrets
+import socket
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -166,11 +188,19 @@ def run(port, baud, api):
         time.sleep(2)  # El UNO se reinicia al abrir el puerto.
         device.reset_input_buffer()
         log(f'Conectado a {port}. Esperando lecturas...')
+        unreadable = 0
         while True:
             raw = device.readline()
             if not raw:
                 continue
             line = raw.decode('ascii', 'replace').strip()
+            if '�' in line:
+                # Velocidad distinta o una placa que no es el UNO (por ejemplo, el ESP32).
+                unreadable += 1
+                if unreadable == 3:
+                    log(f'{port} entrega datos ilegibles. Si es el ESP32, no uses --puerto: '
+                        'se comunica por WiFi, inicia el puente con --udp. Si es el UNO, revisa --baudios.')
+                continue
             if not line.startswith('@'):
                 if line:
                     log(f'[arduino] {line}')
@@ -180,27 +210,156 @@ def run(port, baud, api):
                 device.write((reply + '\n').encode('ascii'))
 
 
+def run_serial_forever(port, baud, api):
+    while True:
+        try:
+            run(port, baud, api)
+        except serial.SerialException as error:
+            log(f'No se pudo usar {port} ({error}). Reintento en 3 segundos...')
+            time.sleep(3)
+
+
+PROTOCOL = 'NFC1'
+VALID_READER = re.compile(r'[A-Za-z0-9_-]{1,40}')
+VALID_TOKEN = re.compile(r'[0-9a-f]{1,32}')
+MAX_SESSIONS = 1000
+
+
+def sign(key, text):
+    return hmac.new(key, text.encode('ascii'), hashlib.sha256).hexdigest()[:32]
+
+
+class UdpBridge:
+    """Atiende a los lectores ESP32 que se conectan por WiFi (ver el protocolo al inicio)."""
+
+    def __init__(self, key, server, token):
+        self.key = key
+        self.server = server
+        self.token = token
+        self.apis = {}
+        self.sessions = {}  # sesion -> {'lector', 'n', 'respuesta', 'ip'}
+        self.last_warning = 0.0
+
+    def api(self, reader):
+        if reader not in self.apis:
+            self.apis[reader] = Api(self.server, self.token, reader)
+        return self.apis[reader]
+
+    def warn(self, text):
+        # Un equipo mal configurado puede enviar muchos paquetes: un aviso cada 30 s basta.
+        if time.monotonic() - self.last_warning > 30:
+            self.last_warning = time.monotonic()
+            log(text)
+
+    def reply(self, sock, address, reader, session, number, text):
+        body = f'{PROTOCOL}R {reader} {session} {number} {text}'
+        sock.sendto(f'{sign(self.key, body)} {body}'.encode('ascii'), address)
+
+    def process(self, sock, data, address):
+        """Procesa un datagrama. Devuelve la respuesta enviada (o None) para facilitar las pruebas."""
+        try:
+            text = data.decode('ascii').strip()
+        except UnicodeDecodeError:
+            return None
+        signature, _, body = text.partition(' ')
+        if not hmac.compare_digest(signature.lower(), sign(self.key, body)):
+            self.warn(f'Paquete UDP con firma inválida desde {address[0]}: '
+                      'revisa que NFC_CLAVE_ESP32 sea igual en el .env y en secretos.h del ESP32.')
+            return None
+        parts = body.split(' ', 4)
+        if len(parts) != 5 or parts[0] != PROTOCOL or not parts[3].isdigit():
+            return None
+        _, reader, session, number, command = parts
+        number = int(number)
+        if not VALID_READER.fullmatch(reader):
+            return None
+
+        if command.startswith('@BUSCAR ') and session == '-' and number == 0:
+            challenge = command[8:].strip()
+            if not VALID_TOKEN.fullmatch(challenge):
+                return None
+            new = secrets.token_hex(8)
+            if len(self.sessions) >= MAX_SESSIONS:
+                self.sessions.pop(next(iter(self.sessions)))
+            self.sessions[new] = {'lector': reader, 'n': 0, 'respuesta': None, 'ip': address[0]}
+            log(f'[{reader}] Lector conectado por WiFi desde {address[0]}.')
+            answer = f'@AQUI {new} {challenge}'
+            self.reply(sock, address, reader, '-', 0, answer)
+            return answer
+
+        state = self.sessions.get(session)
+        if state is None or state['lector'] != reader:
+            self.reply(sock, address, reader, session, number, '@SESION_INVALIDA')
+            return '@SESION_INVALIDA'
+        if state['ip'] != address[0]:
+            log(f'[{reader}] El lector ahora usa la IP {address[0]}.')
+            state['ip'] = address[0]
+
+        if number == 0:
+            if command.startswith('@LOG '):
+                log(f'[{reader}] {command[5:]}')
+            return None
+        if number == state['n'] and state['respuesta'] is not None:
+            # Reintento: la respuesta anterior se perdió en la red.
+            self.reply(sock, address, reader, session, number, state['respuesta'])
+            return state['respuesta']
+        if number <= state['n']:
+            return None
+
+        state['n'], state['respuesta'] = number, None
+        answer = handle(command, self.api(reader)) or '@OK'
+        state['respuesta'] = answer
+        self.reply(sock, address, reader, session, number, answer)
+        return answer
+
+    def serve(self, port):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            try:
+                sock.bind(('0.0.0.0', port))
+            except OSError as error:
+                raise SystemExit(f'No se pudo abrir el puerto UDP {port} ({error}). '
+                                 '¿Hay otro puente abierto?') from None
+            sock.settimeout(0.5)  # permite detener el puente con Ctrl+C
+            log(f'Esperando lectores ESP32 por WiFi en el puerto UDP {port}...')
+            while True:
+                try:
+                    data, address = sock.recvfrom(1024)
+                except socket.timeout:
+                    continue
+                except ConnectionResetError:
+                    continue  # Windows avisa así que un envío anterior no llegó; se ignora.
+                self.process(sock, data, address)
+
+
 def main():
-    parser = argparse.ArgumentParser(description='Puente USB entre el lector Arduino y Control de Acceso')
-    parser.add_argument('--puerto', required=True, help='Puerto serie del Arduino, por ejemplo COM3.')
+    parser = argparse.ArgumentParser(description='Puente entre los lectores NFC (USB o WiFi) y Control de Acceso')
+    parser.add_argument('--puerto', help='Puerto serie del Arduino UNO, por ejemplo COM3.')
     parser.add_argument('--baudios', type=int, default=9600)
     parser.add_argument('--servidor', default='http://127.0.0.1:8000')
-    parser.add_argument('--lector', default='ASCENSOR', help='Nombre del lector en el historial.')
+    parser.add_argument('--lector', default='ASCENSOR', help='Nombre del lector USB en el historial.')
+    parser.add_argument('--udp', action='store_true', help='Atender también a los lectores ESP32 por WiFi.')
+    parser.add_argument('--puerto-udp', type=int, default=5005)
     args = parser.parse_args()
+    if not args.puerto and not args.udp:
+        parser.error('Indica --puerto COMx para el Arduino UNO, --udp para el ESP32 por WiFi, o ambos.')
     load_env_file(Path(__file__).resolve().parent / '.env')
     token = os.getenv('NFC_LECTOR_TOKEN')
     if not token:
         parser.error('Define NFC_LECTOR_TOKEN en el archivo .env (o en la terminal) con el mismo valor que usa el servidor.')
-    api = Api(args.servidor, token, args.lector)
-    while True:
-        try:
-            run(args.puerto, args.baudios, api)
-        except serial.SerialException as error:
-            log(f'No se pudo usar {args.puerto} ({error}). Reintento en 3 segundos...')
-            time.sleep(3)
-        except KeyboardInterrupt:
-            log('Puente detenido.')
-            return
+    key = os.getenv('NFC_CLAVE_ESP32', '')
+    if args.udp and len(key) < 16:
+        parser.error('Para --udp define NFC_CLAVE_ESP32 en el archivo .env (al menos 16 caracteres), '
+                     'con el mismo valor que CLAVE_PUENTE en secretos.h del ESP32.')
+    try:
+        if args.puerto and args.udp:
+            threading.Thread(target=run_serial_forever, daemon=True,
+                             args=(args.puerto, args.baudios, Api(args.servidor, token, args.lector))).start()
+        if args.udp:
+            UdpBridge(key.encode(), args.servidor, token).serve(args.puerto_udp)
+        else:
+            run_serial_forever(args.puerto, args.baudios, Api(args.servidor, token, args.lector))
+    except KeyboardInterrupt:
+        log('Puente detenido.')
 
 
 if __name__ == '__main__':

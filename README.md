@@ -1,6 +1,6 @@
 # Control de Acceso
 
-Control de acceso NFC para la botonera de un ascensor. Un Arduino UNO con lector RC522 y un relé mantiene la botonera bloqueada y la habilita 5 segundos al pasar una tarjeta válida. El Arduino se conecta por USB a un PC, donde `puente_lector.py` consulta la aplicación local en Python y FastAPI. El panel web permite administrar personas y tarjetas, consultar el historial y exportarlo a CSV. PostgreSQL guarda los datos. `crear_registro_nfc.sql` es el script de instalación del esquema.
+Control de acceso NFC para la botonera de un ascensor. Un lector RC522 con un relé mantiene la botonera bloqueada y la habilita 5 segundos al pasar una tarjeta válida. El lector puede ser un Arduino UNO conectado por USB o un ESP32 conectado por WiFi, y ambos pueden funcionar a la vez. En el PC, `puente_lector.py` recibe las lecturas y consulta la aplicación local en Python y FastAPI. El panel web permite administrar personas y tarjetas, consultar el historial y exportarlo a CSV. PostgreSQL guarda los datos. `crear_registro_nfc.sql` es el script de instalación del esquema.
 
 ## Ejecutar desde VS Code
 
@@ -78,6 +78,39 @@ Con la aplicación corriendo, abre otra terminal en esta carpeta y usa el puerto
 La aplicación y el puente leen `NFC_LECTOR_TOKEN` del archivo `.env` de esta carpeta (una línea `NFC_LECTOR_TOKEN=un-valor-secreto-largo`), así que no hace falta definirlo en cada terminal. Si la variable ya está definida en la terminal, se usa esa. Si al iniciar la aplicación aparece el aviso de que falta el token, o el servidor responde `401 Unauthorized` a `POST /api/registros`, revisa que el `.env` exista y que no haya un valor distinto definido en la terminal.
 
 El puente muestra en la consola cada lectura y los mensajes del Arduino. Si se desconecta el USB, reintenta cada 3 segundos.
+
+## Lector del ascensor (ESP32 por WiFi)
+
+El sketch está en [arduino/lector_ascensor_esp32](arduino/lector_ascensor_esp32/lector_ascensor_esp32.ino). Funciona igual que el del UNO (relé, LED, botón de registro, grabación desde el panel y lista local sin servidor), pero se comunica con el puente por WiFi. En el historial aparece como lector `ESP32`; el nombre se cambia en `LECTOR_ID`, al inicio del sketch.
+
+| Componente | Pin del ESP32 |
+|---|---|
+| RC522: SDA (SS), SCK, MOSI, MISO, RST | GPIO 5, 18, 23, 19, 22 (alimentación en 3V3, IRQ sin conectar) |
+| Botón de registro (a GND) | GPIO 32 |
+| LED verde / LED rojo (con resistencia) | GPIO 25 / GPIO 33 |
+| Entrada del módulo relé | GPIO 26 |
+
+**Preparar el PC y el ESP32 (una sola vez).**
+
+1. Instala el driver USB de la placa si Windows no le asigna un puerto COM. La placa usada lleva un chip CP2102, cuyo driver es el *CP210x USB to UART Bridge VCP* de Silicon Labs.
+2. En el IDE de Arduino, agrega el soporte de placas ESP32 de Espressif (versión 3.3) y la biblioteca **MFRC522**.
+3. Agrega al `.env` del PC una clave compartida larga, por ejemplo `NFC_CLAVE_ESP32=` seguida de 48 caracteres al azar. Puedes generarla con `.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(24))"`.
+4. En la carpeta del sketch, copia `secretos.h.ejemplo` como `secretos.h` y completa la red WiFi, su clave y `CLAVE_PUENTE` con el mismo valor de `NFC_CLAVE_ESP32`. `secretos.h` no se sube a GitHub.
+5. Carga el sketch con la placa **ESP32 Dev Module**, **Flash Mode: DIO** y **Flash Frequency: 40MHz**. Con el modo QIO predeterminado, algunas placas se reinician sin parar (`Failed to set QIE bit`).
+
+**Usar.** Con la aplicación corriendo, inicia el puente con `--udp`. Si también usas el UNO, agrega `--puerto` con el puerto del UNO en el mismo comando. No uses `--puerto` con el puerto COM del ESP32: su USB solo sirve para alimentarlo y cargar el sketch, y abrir ese puerto lo reinicia. Ejecuta un solo puente a la vez, porque solo uno puede escuchar el puerto UDP 5005.
+
+```powershell
+.\.venv\Scripts\python.exe puente_lector.py --udp
+```
+
+```powershell
+.\.venv\Scripts\python.exe puente_lector.py --puerto COM3 --udp
+```
+
+Al conectarse al WiFi, el ESP32 busca el puente en la red por broadcast y la consola del puente muestra `Lector conectado por WiFi`. Si el PC cambia de IP, el ESP32 lo vuelve a buscar solo. Si la red bloquea el broadcast, define la IP del PC en `IP_PUENTE` en `secretos.h`. El PC y el ESP32 deben estar en la misma red, y el firewall de Windows debe permitir que Python reciba UDP en el puerto 5005; Windows lo pregunta la primera vez que se abre el puente.
+
+Cada mensaje va firmado con `NFC_CLAVE_ESP32` y lleva un número que no se repite, así que otro equipo de la red no puede abrir la botonera ni repetir una lectura anterior. Si la clave no coincide, la consola del puente lo avisa. Si el puente no responde en unos 3 segundos, el ESP32 usa su lista local, igual que el UNO. La lista local guarda hasta 300 tarjetas y conserva las que tenía el sketch anterior del ESP32.
 
 ## Contrato del lector
 
